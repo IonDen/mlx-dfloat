@@ -1,16 +1,17 @@
-"""Regenerate the README's measured-numbers blocks from the committed bench result files.
+"""Regenerate the blocks in docs/measured-numbers.md from the committed bench result files.
 
-    python -m scripts.bench_table            # rewrite the blocks in README.md
+    python -m scripts.bench_table            # rewrite the blocks in docs/measured-numbers.md
     python -m scripts.bench_table --check    # exit 1 when a block differs from the render
 
 Reads ``bench/results/tiers/*.json`` (``mlx-dfloat generate --report`` files),
 ``bench/results/tiers/aborts/*.json`` (abort artifacts of runs the watchdog stopped), every scenario
 directory that holds a ``report.json`` and its child results, and the ``harness-proof/`` pair.
-The numbers in the README are never typed by hand: the test suite fails when they differ from
-this render. Exit codes: 0 fresh (or written), 1 stale under ``--check``, 2 any error (a
-malformed README or result file, an incomplete scenario, a README that cannot be written).
-A scenario directory whose runs are not MEASURED (a ``--tier`` run) is skipped with a note on
-stderr.
+The numbers on the page are never typed by hand: ``tests/test_readme_bench_block.py`` fails when
+the committed page and the results disagree, and ``--check`` exits 1 when a block is out of date.
+``--readme`` (alias ``--page``) names another target file. Exit codes:
+0 fresh (or written), 1 stale under ``--check``, 2 any error (a malformed page or result file, an
+incomplete scenario, a page that cannot be written). A scenario directory whose runs are not
+MEASURED (a ``--tier`` run) is skipped with a note on stderr.
 """
 
 import argparse
@@ -229,13 +230,23 @@ def _write_atomic(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Command line entry point."""
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])  # type: ignore[union-attr]
     parser.add_argument("--results-root", type=Path, default=_REPO / "bench" / "results")
-    parser.add_argument("--readme", type=Path, default=_REPO / "README.md")
+    parser.add_argument(
+        "--readme",
+        "--page",
+        type=Path,
+        default=_REPO / "docs" / "measured-numbers.md",
+        help="the page that holds the bench blocks (default: docs/measured-numbers.md)",
+    )
     parser.add_argument("--check", action="store_true", help="exit 1 when a block is stale")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Command line entry point."""
+    args = _parser().parse_args(argv)
     try:
         readme = args.readme.read_text()
         collected = collect(args.results_root)
@@ -245,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
         stale = _stale_blocks(readme, collected)
         if args.check:
             if stale:
-                print(f"stale README blocks: {', '.join(stale)}")
+                print(f"stale blocks in {args.readme}: {', '.join(stale)}")
                 return 1
             return 0
         _write_atomic(args.readme, rendered)
