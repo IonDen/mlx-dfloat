@@ -307,6 +307,17 @@ def test_check_names_only_the_block_that_differs(tmp_path, capsys):
     assert "overhead" not in out
 
 
+def test_check_names_the_page_it_found_stale(tmp_path, capsys):
+    # Bug caught: the --check message names a fixed file ("README") instead of the page it read, so
+    # a stale docs/measured-numbers.md (or a --page target) is reported as a stale README.
+    root = _full_root(tmp_path)
+    page = tmp_path / "measured-numbers.md"
+    page.write_text(README)
+    assert _run(root, page, "--check") == 1
+    out = capsys.readouterr().out
+    assert out == f"stale blocks in {page}: tier-table, overhead, harness-proof\n"
+
+
 def test_main_exits_2_on_a_readme_without_markers_or_a_bad_result(tmp_path, capsys):
     # Bug caught: surfacing DFloatFormatError as a traceback (exit 1 is reserved for "stale").
     readme = tmp_path / "README.md"
@@ -395,3 +406,17 @@ def test_collect_refuses_a_stop_without_its_tier_context(tmp_path):
     )
     with pytest.raises(DFloatFormatError):
         bt.collect(root)
+
+
+def test_the_default_target_holds_one_marker_pair_per_block():
+    # Bug caught: the default target is a file without the blocks (README.md after the measured
+    # numbers moved to their own page), so a bare run exits 2 and the numbers cannot be refreshed.
+    text = bt._parser().parse_args([]).readme.read_text()
+    for block in ("tier-table", "overhead", "harness-proof"):
+        bt.splice(text, block, "")  # raises DFloatFormatError unless exactly one pair, start first
+
+
+def test_page_is_an_alias_of_readme():
+    # Bug caught: --page parsed into its own option that main never reads, so the default page is
+    # rewritten instead of the one named.
+    assert bt._parser().parse_args(["--page", "x.md"]).readme == Path("x.md")

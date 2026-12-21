@@ -1,4 +1,8 @@
-"""The README's generated numbers equal what the generator renders from the committed results."""
+"""The published numbers equal what the committed results give.
+
+The generated blocks in docs/measured-numbers.md equal the generator's render, and the hand-written
+cells of the fit table in docs/does-it-fit.md match the committed result files.
+"""
 
 import re
 from pathlib import Path
@@ -7,40 +11,50 @@ import pytest
 from scripts import bench_table as bt
 
 REPO = Path(__file__).resolve().parents[1]
+# The page compared below is the one a bare `python -m scripts.bench_table` refreshes: one source.
+MEASURED_PAGE = bt._parser().parse_args([]).readme.resolve()
+FIT_PAGE = REPO / "docs" / "does-it-fit.md"
 
 
-def test_readme_blocks_equal_the_render_of_the_committed_results():
-    # Bug caught: a hand-edited number in a bench block (or a result file added without
-    # regenerating the README): the render differs from the text.
-    readme = (REPO / "README.md").read_text()
+def test_the_generators_default_page_is_the_published_measured_numbers_page():
+    # Bug caught: the generator's --readme default drifts to another file that also holds the
+    # markers (a copy, a future page), so a bare run refreshes that file while the published
+    # docs/measured-numbers.md goes stale, and the render tests compare the wrong page.
+    assert (REPO / "docs" / "measured-numbers.md").resolve() == MEASURED_PAGE
+
+
+def test_the_measured_numbers_blocks_equal_the_render_of_the_committed_results():
+    # Bug caught: a hand-edited number in a bench block on the measured-numbers page (or a result
+    # file added without regenerating the page): the render differs from the text.
+    page = MEASURED_PAGE.read_text()
     collected = bt.collect(REPO / "bench" / "results")
-    assert bt.render_readme(readme, collected, date=collected.date) == readme
+    assert bt.render_readme(page, collected, date=collected.date) == page
 
 
 def test_hand_edit_is_caught(tmp_path):
     # Red when: render_readme stops rewriting a block, or --check stops reporting a stale one (a
     # hand-edited number would survive). The edit is to a real rendered number, the dev q8 ratio.
-    readme = (REPO / "README.md").read_text()
-    edited = readme.replace("same cache limit): 1.26×", "same cache limit): 1.20×", 1)  # noqa: RUF001
-    assert edited != readme
+    page = MEASURED_PAGE.read_text()
+    edited = page.replace("same cache limit): 1.26×", "same cache limit): 1.20×", 1)  # noqa: RUF001
+    assert edited != page
     collected = bt.collect(REPO / "bench" / "results")
-    assert bt.render_readme(edited, collected, date=collected.date) == readme
-    path = tmp_path / "README.md"
+    assert bt.render_readme(edited, collected, date=collected.date) == page
+    path = tmp_path / "measured-numbers.md"
     path.write_text(edited)
     assert bt.main(["--check", "--readme", str(path)]) == 1
     assert path.read_text() == edited  # --check never writes
 
 
-# The "Does this help me?" table summarises the measured numbers in hand-written cells. They are read here and checked
-# against the committed results, so a re-run that moves a number turns this file red until the cell is updated.
+# The fit table ("Does this help me?") on docs/does-it-fit.md summarises the measured numbers in hand-written cells.
+# They are read here and checked against the committed results, so a re-run that moves a number turns this file red
+# until the cell is updated.
 _GIB = 1024**3
-README_PATH = REPO / "README.md"
 
 
 def _help_row(starts_with: str) -> str:
-    rows = [line for line in README_PATH.read_text().splitlines() if line.startswith(starts_with)]
+    rows = [line for line in FIT_PAGE.read_text().splitlines() if line.startswith(starts_with)]
     assert len(rows) == 1, (
-        f"expected one README table row starting {starts_with!r}, found {len(rows)}"
+        f"expected one fit-table row on docs/does-it-fit.md starting {starts_with!r}, found {len(rows)}"
     )
     return rows[0]
 
@@ -55,7 +69,7 @@ def _q8_row() -> str:
 
 def _number(pattern: str, row: str) -> float:
     match = re.search(pattern, row)
-    assert match is not None, f"{pattern!r} not found in the README row: {row}"
+    assert match is not None, f"{pattern!r} not found in the fit-table row: {row}"
     return float(match.group(1))
 
 
