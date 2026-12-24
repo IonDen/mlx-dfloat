@@ -1,3 +1,4 @@
+import re
 import shlex
 from pathlib import Path
 
@@ -72,29 +73,40 @@ def _integration_job() -> dict:
     return yaml.safe_load(CI.read_text())["jobs"]["integration"]
 
 
+SYNC = "uv sync --locked --group dev --extra mflux"
+_ROW_CONDITION = re.compile(r"matrix\.mflux == '([^']+)'")
+
+
+def _runs_on_row(row: str) -> list[str]:
+    """The commands the lane runs on one matrix row: step conditions applied, ``matrix.mflux`` filled in."""
+    runs = []
+    for step in _integration_job()["steps"]:
+        if "if" in step:
+            condition = _ROW_CONDITION.fullmatch(str(step["if"]))
+            assert condition, f"a condition this test cannot read: {step['if']!r}"
+            if condition.group(1) != row:
+                continue
+        if "run" in step:
+            runs.append(step["run"].replace("${{ matrix.mflux }}", row))
+    return runs
+
+
 def test_the_mflux_lane_installs_the_locked_extra_and_proves_it_ran_tests():
-    # Bug caught: the lane installing mflux outside the lock (torch and transformers float to
+    # Bug caught: the lane not starting from the lock (torch and transformers float to
     # whatever resolves that day), a sanity step reading `mflux.__version__` (mflux has none, so the
     # job dies before a single test), dropping `-m mflux` / `--run-network`, or a lane that goes
-    # green having collected zero mflux tests, or a `uv run` step that could drop the extra.
+    # green having collected zero mflux tests. The literal rows are the check names on main:
+    # `integration (0.24.0)` is a required one, so renaming it blocks every merge.
     job = _integration_job()
-    assert job["strategy"]["matrix"]["mflux"] == ["0.24.0"]
+    assert job["strategy"]["matrix"]["mflux"] == ["0.24.0", "0.25.0"]
     runs = [step.get("run", "") for step in job["steps"]]
-    assert "uv sync --locked --group dev --extra mflux" in runs
-    assert not any("uv pip install" in run or "--no-sync" in run for run in runs)
+    assert SYNC in runs
     assert not any("__version__" in run for run in runs)
     assert any("importlib.metadata" in run and "version('mflux')" in run for run in runs)
-    # Every `uv run` names the extra and the group, so no step depends on uv's sync mode keeping
-    # what `uv sync --extra mflux` installed.
     uv_runs = [run for run in runs if "uv run" in run]
     # sanity + lane + six per-model and ten per-module coverage gates + the collection check
     assert len(uv_runs) == 19
-    assert all("uv run --extra mflux --group dev " in run for run in uv_runs)
-    pytest_runs = [
-        shlex.split(run)
-        for run in runs
-        if run.startswith("uv run --extra mflux --group dev pytest")
-    ]
+    pytest_runs = [shlex.split(run) for run in runs if run.startswith("uv run --no-sync pytest")]
     tests = [args for args in pytest_runs if "--co" not in args]
     assert len(tests) == 1
     assert {"-m", "mflux", "--run-network", "-rs"} <= set(tests[0])
@@ -113,15 +125,57 @@ def test_the_mflux_lane_installs_the_locked_extra_and_proves_it_ran_tests():
     assert "-ge 2" in guard[0]
 
 
-def test_the_mflux_lane_fails_when_the_lock_installs_another_mflux_than_its_row_names():
+def test_the_mflux_lane_fails_when_the_installed_mflux_is_not_the_one_its_row_names():
     # Bug caught: the lane named for one mflux release (the matrix row, which is the required check's name on main)
-    # while `uv sync --locked` installs whatever the lock pins, so a stale lock runs the old mflux under the new name
-    # and the lane stays green. The sanity step must compare the installed version with the row and exit non-zero.
-    runs = [step.get("run", "") for step in _integration_job()["steps"]]
-    sanity = [run for run in runs if "version('mflux')" in run]
+    # while the environment holds another (a stale lock on the newest row, a skipped install on the oldest), and the
+    # lane stays green. The sanity step must compare the installed version with the row and exit non-zero, on every row.
+    steps = _integration_job()["steps"]
+    sanity = [step for step in steps if "version('mflux')" in step.get("run", "")]
     assert len(sanity) == 1
-    assert "== '${{ matrix.mflux }}'" in sanity[0]
-    assert "sys.exit(" in sanity[0]
+    assert "== '${{ matrix.mflux }}'" in sanity[0]["run"]
+    assert "sys.exit(" in sanity[0]["run"]
+    assert "if" not in sanity[0]
+    assert "continue-on-error" not in sanity[0]
+
+
+def test_the_oldest_row_installs_its_own_mflux_over_the_locked_sync():
+    # Bug caught: the 0.24.0 row left on the lock's mflux (no install, or a condition naming another release), an
+    # install before the sync that the sync undoes, or after the first step that reads the environment, or an install
+    # that names more than mflux or lets it float (torch, transformers and mlx must stay the locked ones).
+    from mlx_dfloat.mflux._versions import MIN_MFLUX
+
+    runs = _runs_on_row(MIN_MFLUX)
+    installs = [run for run in runs if "uv pip" in run]
+    assert [shlex.split(run) for run in installs] == [["uv", "pip", "install", "mflux==0.24.0"]]
+    first_use = next(i for i, run in enumerate(runs) if "uv run" in run)
+    assert runs.index(SYNC) < runs.index(installs[0]) < first_use
+
+
+def test_the_newest_row_runs_what_the_lock_installs():
+    # Bug caught: the install step running on every row, so the 0.25.0 row installs its own release over a lock that
+    # pins another one, and the sanity step can no longer see the stale lock.
+    from mlx_dfloat.mflux._versions import NEWEST_TESTED_MFLUX
+
+    runs = _runs_on_row(NEWEST_TESTED_MFLUX)
+    assert SYNC in runs
+    assert not any("uv pip" in run for run in runs)
+
+
+def test_nothing_in_the_mflux_lane_syncs_again_after_the_first_sync():
+    # Bug caught: a plain `uv run` or a second `uv sync`, which puts the lock's mflux back, so the 0.24.0 row tests
+    # 0.25.0 under the old release's name from that step on.
+    runs = [step.get("run", "") for step in _integration_job()["steps"]]
+    assert [run for run in runs if "uv sync" in run] == [SYNC]
+    later = runs[runs.index(SYNC) + 1 :]
+    assert sum("uv run" in run for run in runs) == sum("uv run" in run for run in later)
+    for run in later:
+        assert run.count("uv run") == run.count("uv run --no-sync "), run
+
+
+def test_one_mflux_row_failing_does_not_cancel_the_other():
+    # Bug caught: fail-fast left at its default (true), so a red row cancels the other and hides whether the break is
+    # one release's or both.
+    assert _integration_job()["strategy"]["fail-fast"] is False
 
 
 def test_the_mflux_lane_gates_the_model_module_on_its_own():
@@ -129,13 +183,12 @@ def test_the_mflux_lane_gates_the_model_module_on_its_own():
     # module with no offline test at all could drop far below 80 % while the job stays green; or
     # the per-file report running before the lane's pytest has written the data.
     runs = [step.get("run", "") for step in _integration_job()["steps"]]
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/flux1/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/flux1/model.py' --fail-under=80"
     assert report in runs
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     assert runs.index(report) == lane + 1
 
@@ -150,11 +203,10 @@ def test_the_mflux_lane_measures_and_gates_the_zimage_model_module_on_its_own():
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     assert "--cov=mlx_dfloat.mflux.zimage.model" in shlex.split(runs[lane])
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/zimage/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/zimage/model.py' --fail-under=80"
     assert report in runs
     assert lane < runs.index(report) < lane + 3
     pyproject = tomllib.loads((CI.parents[2] / "pyproject.toml").read_text())
@@ -171,11 +223,10 @@ def test_the_mflux_lane_measures_and_gates_the_flux2_model_module_on_its_own():
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     assert "--cov=mlx_dfloat.mflux.flux2.model" in shlex.split(runs[lane])
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/flux2/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/flux2/model.py' --fail-under=80"
     assert report in runs
     assert lane < runs.index(report) < lane + 4
     pyproject = tomllib.loads((CI.parents[2] / "pyproject.toml").read_text())
@@ -193,14 +244,13 @@ def test_the_mflux_lane_measures_and_gates_the_qwen21_model_module_on_its_own():
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     args = shlex.split(runs[lane])
     assert "--cov=mlx_dfloat.mflux.qwen21.model" in args
     assert "--cov=mlx_dfloat.mflux.qwen21.init" in args
     assert "--cov=mlx_dfloat.mflux.qwen21.transformer" in args
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/qwen21/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/qwen21/model.py' --fail-under=80"
     assert report in runs
     assert lane < runs.index(report) < lane + 5
     pyproject = tomllib.loads((CI.parents[2] / "pyproject.toml").read_text())
@@ -218,14 +268,13 @@ def test_the_mflux_lane_measures_and_gates_the_ernie_model_module_on_its_own():
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     args = shlex.split(runs[lane])
     assert "--cov=mlx_dfloat.mflux.ernie.model" in args
     assert "--cov=mlx_dfloat.mflux.ernie.init" in args
     assert "--cov=mlx_dfloat.mflux.ernie.transformer" in args
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/ernie/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/ernie/model.py' --fail-under=80"
     assert report in runs
     assert lane < runs.index(report) < lane + 6
     pyproject = tomllib.loads((CI.parents[2] / "pyproject.toml").read_text())
@@ -243,14 +292,13 @@ def test_the_mflux_lane_measures_and_gates_the_krea2_model_module_on_its_own():
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     args = shlex.split(runs[lane])
     assert "--cov=mlx_dfloat.mflux.krea2.model" in args
     assert "--cov=mlx_dfloat.mflux.krea2.init" in args
     assert "--cov=mlx_dfloat.mflux.krea2.transformer" in args
-    report = "uv run --extra mflux --group dev coverage report --include='*/mflux/krea2/model.py' --fail-under=80"
+    report = "uv run --no-sync coverage report --include='*/mflux/krea2/model.py' --fail-under=80"
     assert report in runs
     assert lane < runs.index(report) < lane + 7  # the sixth per-model gate after the lane
     pyproject = tomllib.loads((CI.parents[2] / "pyproject.toml").read_text())
@@ -265,7 +313,7 @@ def _live_test_step(job: dict) -> dict:
     live = [
         step
         for step in job["steps"]
-        if str(step.get("run", "")).startswith("uv run --extra mflux --group dev pytest")
+        if str(step.get("run", "")).startswith("uv run --no-sync pytest")
         and "--co" not in shlex.split(step["run"])
     ]
     assert len(live) == 1
@@ -333,8 +381,7 @@ def test_the_mflux_only_modules_are_omitted_from_the_required_gate_and_gated_in_
     lane = next(
         i
         for i, run in enumerate(runs)
-        if run.startswith("uv run --extra mflux --group dev pytest")
-        and "--co" not in shlex.split(run)
+        if run.startswith("uv run --no-sync pytest") and "--co" not in shlex.split(run)
     )
     args = shlex.split(runs[lane])
     collect = next(i for i, run in enumerate(runs) if "--co" in run and "grep -c" in run)
@@ -342,7 +389,7 @@ def test_the_mflux_only_modules_are_omitted_from_the_required_gate_and_gated_in_
         family, name = module.split("/")
         assert f"src/mlx_dfloat/mflux/{module}.py" in omit, module
         assert f"--cov=mlx_dfloat.mflux.{family}.{name}" in args, module
-        report = f"uv run --extra mflux --group dev coverage report --include='*/mflux/{module}.py' --fail-under=80"
+        report = f"uv run --no-sync coverage report --include='*/mflux/{module}.py' --fail-under=80"
         assert report in runs, module
         assert lane < runs.index(report) < collect, module
     for kept in (
@@ -355,12 +402,12 @@ def test_the_mflux_only_modules_are_omitted_from_the_required_gate_and_gated_in_
         assert f"src/mlx_dfloat/mflux/{kept}.py" not in omit, kept
 
 
-def test_the_newest_tested_release_is_the_ci_lane_row():
+def test_the_ci_lane_rows_are_the_oldest_supported_and_the_newest_tested_release():
     # Bug caught: NEWEST_TESTED_MFLUX bumped without the lane's row, or the reverse, so the untested-mflux warning
-    # names a release CI never ran (the row's name is also the required check, `integration (<row>)`).
-    from mlx_dfloat.mflux._versions import NEWEST_TESTED_MFLUX
+    # names a release CI never ran; or the floor's row dropped, so mflux>=0.24 is promised and nothing tests 0.24.
+    from mlx_dfloat.mflux._versions import MIN_MFLUX, NEWEST_TESTED_MFLUX
 
-    assert _integration_job()["strategy"]["matrix"]["mflux"] == [NEWEST_TESTED_MFLUX]
+    assert _integration_job()["strategy"]["matrix"]["mflux"] == [MIN_MFLUX, NEWEST_TESTED_MFLUX]
 
 
 LATEST = CI.parent / "mflux-latest.yml"

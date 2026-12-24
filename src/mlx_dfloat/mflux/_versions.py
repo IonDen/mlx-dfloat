@@ -12,7 +12,7 @@ from mlx_dfloat.errors import DFloatUntestedMfluxWarning
 
 # The newest mflux release the test suite ran against. The [mflux] extra has a floor and no upper bound: a newer mflux
 # installs and runs, and the adapters warn once per process that it was not tested.
-NEWEST_TESTED_MFLUX = "0.24.0"
+NEWEST_TESTED_MFLUX = "0.25.0"
 
 # The oldest mflux the adapters run on: the [mflux] extra's floor in pyproject.toml. Older releases lack modules three
 # families import, so ``require_mflux`` refuses them by name instead of a bare ModuleNotFoundError later.

@@ -1,8 +1,9 @@
 """The source fingerprint of the mflux code the measurements depend on.
 
 The VAE, text-encoder and transformer modules and the initializers of every supported family are hashed and compared
-with the row recorded for the mflux release the memory constants and timings were measured on. A new mflux that changes
-one of them turns the mflux lane red, so the change is read before the constants are trusted again.
+with the row recorded for the installed mflux release, or the newest row before it. A row means that the changes in that
+release were read, not that the memory constants and timings were measured on it. A new mflux that changes one of them
+turns the mflux lane red, so the change is read before the constants are trusted again.
 """
 
 import importlib.util
