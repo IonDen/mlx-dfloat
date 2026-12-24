@@ -15,8 +15,8 @@ works on mflux 0.24.0 and 0.25.0. The public API, the defaults and the dependenc
 ### Fixed
 
 - Z-Image and Z-Image-Turbo generation no longer stops with the `TypeError` above on mflux 0.25.
-- With mflux 0.25, an image's metadata no longer names the weights repository of a stock mflux model loaded earlier in
-  the same process.
+- The image `generate_image` returns no longer carries, in its metadata, the weights repository of a stock mflux model
+  loaded earlier in the same process (mflux 0.25), or a model path left by mflux's own command-line parser.
 
 ### Changed
 
@@ -36,7 +36,8 @@ works on mflux 0.24.0 and 0.25.0. The public API, the defaults and the dependenc
 
 - Image identity on real weights, memory peaks and the fit constants were not re-run on mflux 0.25.
 - What did run on 0.25 is the test suite without real weights. It includes small-model tests that compare the denoised
-  latents bit for bit with stock mflux of the same version, now also through the new Z-Image kernel.
+  latents bit for bit with stock mflux of the same version, with mflux's step compilation off on both sides, now also
+  through the new Z-Image kernel.
 
 ## [0.2.2] - 2026-11-13
 

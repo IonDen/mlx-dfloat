@@ -106,25 +106,38 @@ def test_an_eval_policy_outside_the_familys_is_refused():
 # --- the returned image -------------------------------------------------------------------------------------------
 
 
-def test_only_the_returned_image_forgets_the_weights_repository():
-    # Bug caught: the repository of a stock model loaded earlier left on the image, or cleared on the class (mflux 0.25
-    # shares it between every image of the process).
+def test_only_the_returned_image_forgets_the_stock_weights_source():
+    # Bug caught: the repository of a stock model loaded earlier, or the path mflux's command-line parser read, left on
+    # the image, or cleared on the class (mflux shares both between every image of the process).
     class Image:
         weights_repo = "mflux-community/z-image-turbo-mflux-q8"
+        model_path = "someone/another-checkpoint"
 
     image = Image()
-    assert _pipeline.without_weights_repo(image) is image
-    assert image.weights_repo is None
+    assert _pipeline.without_stock_source(image) is image
+    assert (image.weights_repo, image.model_path) == (None, None)
     assert Image.weights_repo == "mflux-community/z-image-turbo-mflux-q8"
+    assert Image.model_path == "someone/another-checkpoint"
 
 
-def test_an_image_of_an_mflux_without_the_attribute_is_returned_untouched():
-    # Bug caught: an attribute mflux 0.24 does not have written onto its image.
+def test_an_image_with_only_a_model_path_forgets_just_that():
+    # Bug caught: weights_repo, which mflux 0.24 does not have, written onto its image; or model_path cleared only
+    # where weights_repo exists.
+    class Image:
+        model_path = "someone/another-checkpoint"
+
+    image = Image()
+    assert _pipeline.without_stock_source(image) is image
+    assert vars(image) == {"model_path": None}
+
+
+def test_an_image_with_neither_source_attribute_is_returned_untouched():
+    # Bug caught: an attribute the installed mflux does not have written onto its image.
     class Image:
         pass
 
     image = Image()
-    assert _pipeline.without_weights_repo(image) is image
+    assert _pipeline.without_stock_source(image) is image
     assert vars(image) == {}
 
 

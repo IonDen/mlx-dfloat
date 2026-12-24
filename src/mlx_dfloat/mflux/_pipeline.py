@@ -166,15 +166,18 @@ def with_call_caps(method: Callable[_P, _R]) -> Callable[_P, _R]:
     return capped
 
 
-def without_weights_repo(image: _R) -> _R:
-    """Clear ``weights_repo`` on a returned image, whose weights come from the DFloat11 and base repositories.
+def without_stock_source(image: _R) -> _R:
+    """Clear ``weights_repo`` and ``model_path`` on a returned image: its weights come from neither.
 
-    mflux 0.25 keeps the pre-quantised repository a stock model loaded in a ``GeneratedImage`` class attribute, so
-    every later image of the process names it in its metadata. Only the image is changed: the class attribute still
-    describes the stock model's own images. mflux 0.24 has no such attribute, and its image is returned as it is.
+    mflux keeps both in ``GeneratedImage`` class attributes, so every later image of the process names them in its
+    metadata: ``weights_repo`` is the pre-quantised repository a stock model loaded (mflux 0.25; 0.24 has no such
+    attribute), ``model_path`` the ``--model`` path or repository mflux's own command-line parser read. Only the image
+    is changed: the class attributes still describe the stock model's own images. An attribute the image does not have
+    is not created.
     """
-    if hasattr(image, "weights_repo"):
-        image.weights_repo = None
+    for name in ("weights_repo", "model_path"):
+        if hasattr(image, name):
+            setattr(image, name, None)
     return image
 
 
