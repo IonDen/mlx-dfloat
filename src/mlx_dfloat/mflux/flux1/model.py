@@ -487,7 +487,7 @@ class DFloatFlux1(Flux1):  # type: ignore[misc]  # mflux ships no type informati
                 pid_decode=False,
                 pid_degrade_sigma=pid_degrade_sigma,
             )
-            return _pipeline.without_weights_repo(image)
+            return _pipeline.without_stock_source(image)
         except DFloatFormatError as exc:
             # The exception's own traceback keeps every frame between the raise site (in
             # production, inside SeamMixin.__call__ / DF11Provider.verify()) and here alive, and

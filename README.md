@@ -180,11 +180,11 @@ Released in 0.2.2:
 - Not re-run on mflux 0.24: image identity on real weights, and the memory peaks and fit constants. Those come from the
   mflux 0.23 or 0.20 runs, on the same code path, and the tier table keeps the mflux label of each row. What does run
   on 0.24 is a set of small-model tests that compare the denoised latents, the input to the image decoder, bit for bit
-  with stock mflux. FLUX.1 on 0.24 rests on three things: mflux's FLUX.1 model code is byte-identical between 0.23 and
-  0.24, the 0.23 real-weights record on the same code, and those tests. Of the shared code FLUX.1 calls, the model
-  list, the weight loader and the image-decode helper changed. The tests run through the model list and the decode
-  helper. They do not load weights through the loader, whose only change is that it refuses a model path that is a
-  single file.
+  with stock mflux, with mflux's step compilation off on both sides. FLUX.1 on 0.24 rests on three things: mflux's
+  FLUX.1 model code is byte-identical between 0.23 and 0.24, the 0.23 real-weights record on the same code, and those
+  tests. Of the shared code FLUX.1 calls, the model list, the weight loader and the image-decode helper changed. The
+  tests run through the model list and the decode helper. They do not load weights through the loader, whose only
+  change is that it refuses a model path that is a single file.
 
 Released in 0.2.3:
 
@@ -198,7 +198,8 @@ Released in 0.2.3:
   tier table for what that means for your pictures.
 - Not re-run on mflux 0.25: image identity on real weights, memory peaks and the fit constants. What did run on 0.25 is
   the test suite without real weights. It includes small-model tests that compare the denoised latents bit for bit with
-  stock mflux of the same version, now also through the new Z-Image kernel.
+  stock mflux of the same version, with mflux's step compilation off on both sides, now also through the new Z-Image
+  kernel.
 
 Earlier step-time numbers, measured with a smaller MLX cache limit, are in the 0.1.0 entry of the changelog.
 

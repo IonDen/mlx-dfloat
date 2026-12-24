@@ -560,7 +560,7 @@ class DFloatErnieImage(ErnieImage):  # type: ignore[misc]  # mflux ships no type
                 pid_decode=False,
                 pid_degrade_sigma=pid_degrade_sigma,
             )
-            return _pipeline.without_weights_repo(image)
+            return _pipeline.without_stock_source(image)
         except BaseException as exc:
             # The traceback keeps the seam frames, and with them decoded weights or the resident set, alive for as
             # long as the caller holds the exception (and past drop_set's own gc.collect()). Clear them for any

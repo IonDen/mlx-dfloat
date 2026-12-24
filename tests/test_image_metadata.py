@@ -1,5 +1,6 @@
-"""The image each model returns names no weights repository of its own: mflux 0.25 keeps the last redirected one in a
-class attribute, which every later image in the process would otherwise inherit. `@pytest.mark.mflux`.
+"""The image each model returns names no weights source of a stock mflux run. mflux keeps two in class attributes, which
+every later image in the process would otherwise inherit: ``weights_repo``, the last redirected repository (mflux 0.25),
+and ``model_path``, the ``--model`` value of its own command-line parser. `@pytest.mark.mflux`.
 """
 
 import importlib
@@ -12,6 +13,7 @@ pytestmark = pytest.mark.mflux
 STOCK_REPO = (
     "mflux-community/z-image-turbo-mflux-q8"  # what a stock model loaded earlier leaves behind
 )
+STOCK_PATH = "someone/another-checkpoint"  # what mflux's command-line parser leaves behind
 
 
 def _flux1_model(tmp_path, monkeypatch):
@@ -52,24 +54,27 @@ def _model(family, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("family", ["flux1", "zimage", "flux2", "qwen21", "ernie", "krea2"])
-def test_an_image_does_not_name_the_repository_of_a_stock_model_loaded_earlier(
+def test_an_image_does_not_name_the_weights_source_of_an_earlier_stock_run(
     family, tmp_path, monkeypatch
 ):
     # Bug caught: one model returning mflux's image as is, so its metadata names the repository of a stock quantised
-    # model loaded earlier in the process (and mflux's --config-from-metadata would load that one); or the class
-    # attribute cleared instead of the image's, so the stock model's own later images lose their repository.
-    # mflux 0.24 has no such attribute; planting it there keeps the check live on both releases.
+    # model loaded earlier in the process, or the path mflux's command-line parser read (and mflux's
+    # --config-from-metadata would load that one); or a class attribute cleared instead of the image's, so the stock
+    # model's own later images lose their source. mflux 0.24 has no weights_repo; planting it there keeps the check
+    # live on both releases. model_path is on the class in both, so its patch fails if mflux drops it.
     from mflux.utils.generated_image import GeneratedImage
 
     model = _model(family, tmp_path, monkeypatch)
     monkeypatch.setattr(GeneratedImage, "weights_repo", STOCK_REPO, raising=False)
+    monkeypatch.setattr(GeneratedImage, "model_path", STOCK_PATH)
     image = model.generate_image(seed=1, prompt="a", num_inference_steps=1, height=64, width=64)
     assert isinstance(image, GeneratedImage)
-    assert image.weights_repo is None
-    assert GeneratedImage.weights_repo == STOCK_REPO
+    assert (image.weights_repo, image.model_path) == (None, None)
+    assert (GeneratedImage.weights_repo, GeneratedImage.model_path) == (STOCK_REPO, STOCK_PATH)
     image.save(tmp_path / "image.png", export_json_metadata=True)
     sidecars = list(tmp_path.glob("image*.json"))
     assert len(sidecars) == 1
     metadata = json.loads(sidecars[0].read_text())
     assert metadata["seed"] == 1
     assert "weights_repo" not in metadata
+    assert metadata["model_path"] is None  # mflux always writes this key
