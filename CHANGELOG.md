@@ -15,6 +15,8 @@ works on mflux 0.24.0 and 0.25.0. The public API, the defaults and the dependenc
 ### Fixed
 
 - Z-Image and Z-Image-Turbo generation no longer stops with the `TypeError` above on mflux 0.25.
+- With mflux 0.25, an image's metadata no longer names the weights repository of a stock mflux model loaded earlier in
+  the same process.
 
 ### Changed
 
@@ -26,7 +28,9 @@ works on mflux 0.24.0 and 0.25.0. The public API, the defaults and the dependenc
 - mflux 0.25 changed Z-Image's own computation: it added a fused Metal kernel in the attention, and its text encoder
   skips padding and the unused last layer. mlx-dfloat follows stock mflux here, so a Z-Image picture for the same seed
   may differ between mflux 0.24 and 0.25. This was not measured.
-- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change.
+- `mlx-dfloat generate` refuses `--ssd-stream` and `--no-ssd-stream`, which mflux 0.25 added, with a reason:
+  mlx-dfloat loads the compressed weights itself, so mflux's SSD streaming does not apply.
+- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change to run on mflux 0.25.
 
 ### Not re-run on mflux 0.25
 

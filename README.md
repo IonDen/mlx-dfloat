@@ -54,7 +54,7 @@ FLUX.1-schnell (mflux 0.23.0) and at about 20 GiB for FLUX.1-dev and FLUX.1-Krea
 | A 16 GB Mac, ERNIE-Image or ERNIE-Image-Turbo | CAPPED: at risk. The fit check refuses both, and forced runs were stopped by the watchdog. See "Generate an ERNIE-Image image". |
 | A 32 GB Mac, Krea 2 Turbo or Krea 2 Raw, with the weights unchanged | mlx-dfloat. Peak at 1024²: 21.17 GiB for Turbo at 8 steps, 21.15 GiB for Raw at 25 steps and for Raw with its model card's 52 steps at guidance 3.5. The fit estimate predicts a refusal at about 500 prompt tokens; only a 30-token prompt was measured. See "Generate a Krea 2 image". |
 | A 16 GB or 24 GB Mac, Krea 2 Turbo or Krea 2 Raw | CAPPED: at risk. The fit check refuses both models, and forced runs were stopped by the watchdog while the compressed weights were loading, before the transformer ran. See "Generate a Krea 2 image". |
-| A Mac with room for the BF16 transformer next to everything else | Plain mflux in BF16. There is nothing to decode. |
+| A Mac with room for the BF16 transformer next to everything else | Plain mflux in BF16. There is nothing to decode. On mflux 0.25, pass `-q bf16` or `-q none`: without `-q`, its command picks the level from the Mac's memory, and below 64 GB that can be a quantised one. |
 | A Mac with less than 32 GB | Not measured. The rows marked CAPPED are runs on the 32 GB Mac under the caps mlx-dfloat installs on a 16 GB or 24 GB Mac; the tables below make no other claim for those Macs. |
 | Another model: an LLM, the 20B Qwen-Image models (the original Qwen-Image, Qwen-Image-2512, Qwen-Image-Edit) or FLUX.2-dev | Not wired up yet. The reader and the decoder handle all four published versions of the DFloat11 format, but generation covers only the models in the rows above. The 20B Qwen-Image models are planned for a later release, for Macs with more than 32 GB; none of them has been run for generation. |
 
@@ -191,7 +191,7 @@ Released in 0.2.3:
 - Z-Image and Z-Image-Turbo work on mflux 0.25. With mlx-dfloat 0.2.2 and mflux 0.25.0, every generation with either
   model stops with `TypeError: DFloatZImage._predict() got an unexpected keyword argument 'compile_predict'`. 0.2.3
   works on mflux 0.24.0 and 0.25.0.
-- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change.
+- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change to run on mflux 0.25.
 - The public API, the defaults and the dependency range are unchanged. The warning for an untested mflux now starts
   above 0.25.0.
 - Qwen-Image-2.1 keeps the full-image decode, and mflux 0.25 changed Z-Image's own computation. See the note under the

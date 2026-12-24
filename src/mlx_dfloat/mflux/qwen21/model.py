@@ -445,7 +445,7 @@ class DFloatQwenImage21(QwenImage21):  # type: ignore[misc]  # mflux ships no ty
         self._tracker.begin("denoise")  # before set_cache_limit: a raise here must change nothing
         previous = mx.set_cache_limit(plan.cache_limit)
         try:
-            return super().generate_image(
+            image = super().generate_image(
                 seed=seed,
                 prompt=prompt,
                 num_inference_steps=num_inference_steps,
@@ -457,6 +457,7 @@ class DFloatQwenImage21(QwenImage21):  # type: ignore[misc]  # mflux ships no ty
                 scheduler=scheduler,
                 negative_prompt=negative_prompt,
             )
+            return _pipeline.without_weights_repo(image)
         except BaseException as exc:
             # The traceback keeps the seam frames, and with them decoded weights or the resident set, alive for as
             # long as the caller holds the exception (and past drop_set's own gc.collect()). Clear them for any

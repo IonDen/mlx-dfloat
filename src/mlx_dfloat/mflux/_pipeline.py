@@ -166,6 +166,18 @@ def with_call_caps(method: Callable[_P, _R]) -> Callable[_P, _R]:
     return capped
 
 
+def without_weights_repo(image: _R) -> _R:
+    """Clear ``weights_repo`` on a returned image, whose weights come from the DFloat11 and base repositories.
+
+    mflux 0.25 keeps the pre-quantised repository a stock model loaded in a ``GeneratedImage`` class attribute, so
+    every later image of the process names it in its metadata. Only the image is changed: the class attribute still
+    describes the stock model's own images. mflux 0.24 has no such attribute, and its image is returned as it is.
+    """
+    if hasattr(image, "weights_repo"):
+        image.weights_repo = None
+    return image
+
+
 class PhaseTracker:
     """Footprint and MLX peak per phase, sampled at the phase boundaries; one phase open at a time."""
 

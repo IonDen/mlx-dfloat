@@ -43,6 +43,8 @@ REFUSED: dict[str, str] = {
     "--no-vae-full-precision": "mlx-dfloat decodes images on the path its memory numbers were measured on",
     "--small-decoder": "mflux's small image decoder is not the decoder mlx-dfloat's memory numbers were measured with",
     "--small-text-encoder": "mflux's small text encoder is not the encoder mlx-dfloat's memory numbers were measured with",
+    "--ssd-stream": "mlx-dfloat loads the compressed weights itself, so mflux's SSD streaming does not apply",
+    "--no-ssd-stream": "mlx-dfloat loads the compressed weights itself, so mflux's SSD streaming does not apply",
 }
 _REFUSED_ALIASES = {"--quantize": ["-q"]}
 
