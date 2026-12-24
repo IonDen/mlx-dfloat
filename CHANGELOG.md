@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-24
+
+0.2.3 makes Z-Image and Z-Image-Turbo work on mflux 0.25. With mlx-dfloat 0.2.2 and mflux 0.25.0, every generation with
+either model stops with `TypeError: DFloatZImage._predict() got an unexpected keyword argument 'compile_predict'`. 0.2.3
+works on mflux 0.24.0 and 0.25.0. The public API, the defaults and the dependency range are unchanged.
+
+### Fixed
+
+- Z-Image and Z-Image-Turbo generation no longer stops with the `TypeError` above on mflux 0.25.
+
+### Changed
+
+- The `DFloatUntestedMfluxWarning` now appears only when the installed mflux is newer than 0.25.0.
+- mflux 0.25 decodes Qwen-Image-2.1 images in row strips by default and ignores a tiling setting in that mode.
+  mlx-dfloat keeps the full-image decode it used before, so its memory numbers still describe the decode that runs, and
+  a tiling config still applies. The picture may differ slightly from stock mflux 0.25's; the difference was not
+  measured. 0.2.2 made the same choice for Z-Image, FLUX.2 Klein and ERNIE-Image.
+- mflux 0.25 changed Z-Image's own computation: it added a fused Metal kernel in the attention, and its text encoder
+  skips padding and the unused last layer. mlx-dfloat follows stock mflux here, so a Z-Image picture for the same seed
+  may differ between mflux 0.24 and 0.25. This was not measured.
+- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change.
+
+### Not re-run on mflux 0.25
+
+- Image identity on real weights, memory peaks and the fit constants were not re-run on mflux 0.25.
+- What did run on 0.25 is the test suite without real weights. It includes small-model tests that compare the denoised
+  latents bit for bit with stock mflux of the same version, now also through the new Z-Image kernel.
+
 ## [0.2.2] - 2026-11-13
 
 0.2.2 moves `mlx-dfloat[mflux]` to mflux 0.24 or newer, so it installs next to current mflux and the other mlx-* libraries. If
@@ -424,7 +452,8 @@ The first release.
 - CI's mflux lane gets the Hub token for its test step only, so the three tokenizer tests against the gated FLUX.1
   bases run there instead of skipping.
 
-[Unreleased]: https://github.com/IonDen/mlx-dfloat/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/IonDen/mlx-dfloat/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/IonDen/mlx-dfloat/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/IonDen/mlx-dfloat/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/IonDen/mlx-dfloat/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/IonDen/mlx-dfloat/compare/v0.1.0...v0.2.0

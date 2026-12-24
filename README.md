@@ -60,7 +60,8 @@ FLUX.1-schnell (mflux 0.23.0) and at about 20 GiB for FLUX.1-dev and FLUX.1-Krea
 
 ## Status
 
-Alpha: version 0.2.2 is on PyPI. It requires mflux 0.24 or newer.
+Alpha: version 0.2.3 is on PyPI. It requires mflux 0.24 or newer. The newest tested mflux is 0.25.0, where real-weights
+runs were not repeated (see "Released in 0.2.3" below).
 
 Released in 0.1.0:
 
@@ -167,9 +168,9 @@ Released in 0.2.2:
 
 - `mlx-dfloat[mflux]` now installs next to current mflux and the other mlx-* libraries. The extra asks for `mflux>=0.24`
   and `pillow>=13`, with no upper bound. If you must stay on mflux 0.23, keep mlx-dfloat 0.2.1.
-- When the installed mflux is newer than the newest release this version was tested on (0.24.0), mlx-dfloat warns once
-  with `DFloatUntestedMfluxWarning`, which `mlx_dfloat` exports. Generation still runs. The message asks you to open an
-  issue with both versions. A scheduled job tests the newest mflux release every week.
+- 0.2.2 added `DFloatUntestedMfluxWarning`, which `mlx_dfloat` exports. mlx-dfloat warns once when the installed mflux
+  is newer than the newest release it was tested on, which for 0.2.2 was 0.24.0. Generation still runs. The message asks
+  you to open an issue with both versions. A scheduled job tests the newest mflux release every week.
 - `mlx-dfloat generate` refuses four flags mflux 0.24 added: `--vae-full-precision`, `--no-vae-full-precision`,
   `--small-decoder` and `--small-text-encoder`. mlx-dfloat decodes images on the path its memory numbers were measured
   on.
@@ -185,6 +186,20 @@ Released in 0.2.2:
   helper. They do not load weights through the loader, whose only change is that it refuses a model path that is a
   single file.
 
+Released in 0.2.3:
+
+- Z-Image and Z-Image-Turbo work on mflux 0.25. With mlx-dfloat 0.2.2 and mflux 0.25.0, every generation with either
+  model stops with `TypeError: DFloatZImage._predict() got an unexpected keyword argument 'compile_predict'`. 0.2.3
+  works on mflux 0.24.0 and 0.25.0.
+- FLUX.1, FLUX.2 Klein, ERNIE-Image and Krea 2 needed no change.
+- The public API, the defaults and the dependency range are unchanged. The warning for an untested mflux now starts
+  above 0.25.0.
+- Qwen-Image-2.1 keeps the full-image decode, and mflux 0.25 changed Z-Image's own computation. See the note under the
+  tier table for what that means for your pictures.
+- Not re-run on mflux 0.25: image identity on real weights, memory peaks and the fit constants. What did run on 0.25 is
+  the test suite without real weights. It includes small-model tests that compare the denoised latents bit for bit with
+  stock mflux of the same version, now also through the new Z-Image kernel.
+
 Earlier step-time numbers, measured with a smaller MLX cache limit, are in the 0.1.0 entry of the changelog.
 
 ## Install
@@ -198,8 +213,8 @@ pip install "mlx-dfloat[mflux]"
 Without the extra you get the checkpoint reader and the decoder. The `mflux` extra installs mflux 0.24 or newer
 (`mflux>=0.24`) and Pillow 13 or newer (`pillow>=13`), with no upper bound. The `mlx-dfloat generate` command needs
 them for FLUX.1, Z-Image, FLUX.2 Klein, Qwen-Image-2.1, ERNIE-Image and Krea 2 generation. If you must stay on mflux
-0.23, keep mlx-dfloat 0.2.1. For Z-Image, FLUX.2 Klein and ERNIE-Image, see the note under the tier table on how their
-pictures relate to stock mflux 0.24.
+0.23, keep mlx-dfloat 0.2.1. The newest tested mflux is 0.25.0. For Z-Image, FLUX.2 Klein, ERNIE-Image and
+Qwen-Image-2.1, see the note under the tier table on how their pictures relate to stock mflux.
 
 Each model's DFloat11 checkpoint is pinned to a fixed revision on the Hub. Each model's BF16 base repository (text
 encoders, VAE, tokenizer) is pinned to a fixed revision too, the snapshot the recorded runs used; a `--df11` or `--base`
@@ -397,6 +412,10 @@ image match the same transformer running on its BF16 weights, re-checked on mflu
 (`bench/results/identity/z-image-1024/compare.json`).
 Z-Image-Turbo has no BF16 original to compare with.
 
+mflux 0.25 changed Z-Image's own computation: it added a fused Metal kernel in the attention, and its text encoder skips
+padding and the unused last layer. mlx-dfloat follows stock mflux here, so a picture for the same seed may differ between
+mflux 0.24 and 0.25; this was not measured. The real-weights check above and the memory peaks were not re-run on 0.25.
+
 On a 16 GB Mac, Z-Image-Turbo is at risk. No 16 GB Mac was measured: the run behind that row is CAPPED, made on the 32
 GB M1 Max under the caps mlx-dfloat installs on a 16 GB Mac and the tier's watchdog ceiling (`--tier 16`). Without
 `--no-fit-check` the fit check refuses the run: it predicts a 12.2 GiB peak against a 9.17 GiB budget
@@ -551,7 +570,7 @@ Measured on an M1 Max (32 GB, macOS 27.0.1, mlx 0.32.2, mflux 0.23.0) at 1024²,
 with the command under "Measured numbers": the run peaked at 20.37 GiB and took 6.6 minutes (the `elapsed_seconds` of
 `bench/results/tiers/qwen-image-2.1-1024.json`). MLX's own memory peaked during the VAE decode. On this 32 GB Mac the
 compressed transformer stays loaded through the VAE decode. The report's estimate for that step is 21.2 GiB
-(`fit.phases.vae`), made before this release raised the estimate to 21.3 GiB; both are under the 22.96 GiB budget.
+(`fit.phases.vae`), made before 0.2.1 raised the estimate to 21.3 GiB; both are under the 22.96 GiB budget.
 
 On a 16 GB or 24 GB Mac, Qwen-Image-2.1 is at risk. No such Mac was measured: the runs behind those rows are CAPPED,
 made on the 32 GB M1 Max under the caps mlx-dfloat installs on a Mac of that size (`--tier 16` and `--tier 24`). The fit
@@ -968,10 +987,15 @@ runs apart.
 | 16 GB | 9.17 GiB | Z-Image-Turbo | not recorded | at least 9.26 GiB (stopped after 4.7 s) | at least 9.26 GiB | at least 8.81 GiB | CAPPED | stopped by the watchdog | mlx-dfloat caps for the tier | `bench/results/tiers/aborts/z-image-turbo-1024-tier16.json` | not recorded |
 <!-- /bench:tier-table -->
 
-A note on Z-Image, FLUX.2 Klein and ERNIE-Image: they decode on the same code path as 0.2.1, so the picture should
-match; this was not re-run. They may differ slightly from stock mflux 0.24, which now decodes images with a new
-low-memory decoder by default. mlx-dfloat's image decode uses more memory than that new mode. A lighter decode is
-planned for a later release.
+A note on pictures from Z-Image, FLUX.2 Klein, ERNIE-Image and Qwen-Image-2.1. Z-Image, FLUX.2 Klein and ERNIE-Image
+decode on the same code path as 0.2.1, so on mflux 0.24 the picture should match; this was not re-run. They may differ
+slightly from stock mflux 0.24 and 0.25, which decode images with a low-memory decoder by default. mlx-dfloat's image
+decode uses more memory than that new mode. A lighter decode is planned for a later release.
+
+mflux 0.25 decodes Qwen-Image-2.1 images in row strips by default and ignores a tiling setting in that mode. mlx-dfloat
+keeps the full-image decode it used before, so its memory numbers still describe the decode that runs, and a tiling
+config still applies. The picture may differ slightly from stock mflux 0.25's; the difference was not measured. Z-Image
+has a second change on mflux 0.25, in its own computation (see "Generate a Z-Image image").
 
 The overhead block times one 1024² denoise step, five timed steps after two warm-up steps in each of three rounds, with
 every condition in its own process. `df11` decodes each transformer block's weights from the compressed set just before
