@@ -39,66 +39,72 @@ jobs:
           done
   integration:
     # The mflux lane: installs the optional extra from the lock (torch and transformers come with
-    # mflux, pinned there too) and runs only the tests that need it.
+    # mflux, pinned there too) and runs only the tests that need it, once per mflux release below.
     runs-on: macos-15
     strategy:
+      # Both rows always finish, so a red run shows whether one release broke or both.
+      fail-fast: false
       matrix:
-        # The lock pins mflux 0.24.0; the sanity step below fails when the lock installs any other
-        # release, so the row's name (the required check on main) cannot outlive the pin. A second
-        # row (another mflux release) would need the unlocked form instead of `uv sync --extra
-        # mflux`: `uv pip install "mflux==<version>"` after the sync, then `uv run --no-sync` for the
-        # steps below.
-        mflux: ["0.24.0"]
+        # The oldest supported mflux and the newest tested one (MIN_MFLUX and NEWEST_TESTED_MFLUX in
+        # src/mlx_dfloat/mflux/_versions.py). The lock pins 0.25.0, so that row runs what the lock
+        # installs; the 0.24.0 row installs its own mflux over the same sync, and the rest stays as
+        # locked. Every `uv run` below needs `--no-sync`: a plain `uv run` re-syncs to the lock and
+        # silently puts 0.25.0 back. The sanity step fails when the installed mflux is not the
+        # row's. A row's name is its check's name: `integration (0.24.0)` is a required check on main.
+        mflux: ["0.24.0", "0.25.0"]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --locked --group dev --extra mflux
-      - run: uv run --extra mflux --group dev python -c "import sys, mflux, mlx.core, importlib.metadata as m; v = m.version('mflux'); print('mflux', v); sys.exit(0 if v == '${{ matrix.mflux }}' else 'the lock installs mflux ' + v + ', the lane is named for ${{ matrix.mflux }}')"
+      - name: Install the oldest supported mflux over the lock
+        if: matrix.mflux == '0.24.0'
+        run: uv pip install "mflux==${{ matrix.mflux }}"
+      - run: uv run --no-sync python -c "import sys, mflux, mlx.core, importlib.metadata as m; v = m.version('mflux'); print('mflux', v); sys.exit(0 if v == '${{ matrix.mflux }}' else 'mflux ' + v + ' is installed, the row is named for ${{ matrix.mflux }}')"
       # No combined threshold: the steps after this one gate each model.py, and each init.py and transformer.py the required job omits, on its own.
       - name: Integration tests (mflux lane)
         env:
           # Every FLUX.1 base repository is gated on the Hub (schnell auto-approved), so the three
           # live tokenizer tests skip without a token; this is the variable huggingface_hub reads first.
-          # Only this step gets it: the actions, the sync and the collection and coverage steps have
-          # no use for it. The secret is a read-only Hub token; the default lane runs without one.
+          # Only this step gets it: the actions, the installs and the collection and coverage steps
+          # have no use for it. The secret is a read-only Hub token; the default lane runs without one.
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-        run: uv run --extra mflux --group dev pytest -m mflux --run-network --cov=mlx_dfloat.mflux.flux1.model --cov=mlx_dfloat.mflux.flux1.init --cov=mlx_dfloat.mflux.zimage.model --cov=mlx_dfloat.mflux.zimage.init --cov=mlx_dfloat.mflux.flux2.model --cov=mlx_dfloat.mflux.flux2.init --cov=mlx_dfloat.mflux.flux2.transformer --cov=mlx_dfloat.mflux.qwen21.model --cov=mlx_dfloat.mflux.qwen21.init --cov=mlx_dfloat.mflux.qwen21.transformer --cov=mlx_dfloat.mflux.ernie.model --cov=mlx_dfloat.mflux.ernie.init --cov=mlx_dfloat.mflux.ernie.transformer --cov=mlx_dfloat.mflux.krea2.model --cov=mlx_dfloat.mflux.krea2.init --cov=mlx_dfloat.mflux.krea2.transformer --cov-config=.coveragerc-integration --cov-report=term-missing -q -p no:cacheprovider -rs
+        run: uv run --no-sync pytest -m mflux --run-network --cov=mlx_dfloat.mflux.flux1.model --cov=mlx_dfloat.mflux.flux1.init --cov=mlx_dfloat.mflux.zimage.model --cov=mlx_dfloat.mflux.zimage.init --cov=mlx_dfloat.mflux.flux2.model --cov=mlx_dfloat.mflux.flux2.init --cov=mlx_dfloat.mflux.flux2.transformer --cov=mlx_dfloat.mflux.qwen21.model --cov=mlx_dfloat.mflux.qwen21.init --cov=mlx_dfloat.mflux.qwen21.transformer --cov=mlx_dfloat.mflux.ernie.model --cov=mlx_dfloat.mflux.ernie.init --cov=mlx_dfloat.mflux.ernie.transformer --cov=mlx_dfloat.mflux.krea2.model --cov=mlx_dfloat.mflux.krea2.init --cov=mlx_dfloat.mflux.krea2.transformer --cov-config=.coveragerc-integration --cov-report=term-missing -q -p no:cacheprovider -rs
       - name: model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/flux1/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/flux1/model.py' --fail-under=80
       - name: zimage/model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/zimage/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/zimage/model.py' --fail-under=80
       - name: flux2/model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/flux2/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/flux2/model.py' --fail-under=80
       - name: qwen21/model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/qwen21/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/qwen21/model.py' --fail-under=80
       - name: ernie/model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/ernie/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/ernie/model.py' --fail-under=80
       - name: krea2/model.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/krea2/model.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/krea2/model.py' --fail-under=80
       - name: flux1/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/flux1/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/flux1/init.py' --fail-under=80
       - name: zimage/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/zimage/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/zimage/init.py' --fail-under=80
       - name: flux2/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/flux2/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/flux2/init.py' --fail-under=80
       - name: flux2/transformer.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/flux2/transformer.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/flux2/transformer.py' --fail-under=80
       - name: qwen21/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/qwen21/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/qwen21/init.py' --fail-under=80
       - name: qwen21/transformer.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/qwen21/transformer.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/qwen21/transformer.py' --fail-under=80
       - name: ernie/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/ernie/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/ernie/init.py' --fail-under=80
       - name: ernie/transformer.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/ernie/transformer.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/ernie/transformer.py' --fail-under=80
       - name: krea2/init.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/krea2/init.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/krea2/init.py' --fail-under=80
       - name: krea2/transformer.py coverage on its own (mflux lane)
-        run: uv run --extra mflux --group dev coverage report --include='*/mflux/krea2/transformer.py' --fail-under=80
+        run: uv run --no-sync coverage report --include='*/mflux/krea2/transformer.py' --fail-under=80
       - name: The lane collected mflux tests
-        run: test "$(uv run --extra mflux --group dev pytest -m mflux --co -q -p no:cacheprovider | grep -c '::')" -ge 2
+        run: test "$(uv run --no-sync pytest -m mflux --co -q -p no:cacheprovider | grep -c '::')" -ge 2
   build:
     # Same action the release workflow uses, so a distribution that would fail at tag time
     # (e.g. a build-backend metadata version newer than the bundled twine) fails on the PR.
