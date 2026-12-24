@@ -4,6 +4,7 @@ the module imports mflux only inside helpers, so it collects without it."""
 import inspect
 import re
 import types
+from importlib import metadata
 
 import mlx.core as mx
 import mlx.nn as nn
@@ -235,6 +236,19 @@ def test_predict_is_the_plain_function_on_a_max_chip(tmp_path, monkeypatch):
         type(ZImage._predict(model.transformer)) is compiled
     )  # the control: upstream compiles here
     ours = model._predict(model.transformer)
+    assert type(ours) is types.FunctionType
+
+
+@pytest.mark.parametrize("compile_predict", [True, False])
+def test_predict_takes_compile_predict_and_stays_plain(tmp_path, monkeypatch, compile_predict):
+    # Bug caught: _predict without the compile_predict keyword mflux 0.25's generate_image passes (z_image.py:119),
+    # so every generation raises TypeError; or the keyword honoured, so True hands the seam to mx.compile; or the
+    # keyword forwarded to mflux 0.24's factory, which does not take it.
+    from mflux.utils.apple_silicon import AppleSiliconUtil
+
+    monkeypatch.setattr(AppleSiliconUtil, "is_m1_or_m2", classmethod(lambda cls: False))
+    model = fake_model(tmp_path, monkeypatch)
+    ours = model._predict(model.transformer, compile_predict=compile_predict)
     assert type(ours) is types.FunctionType
 
 
@@ -741,17 +755,16 @@ class _VaryingTextEncoder(nn.Module):
         return mx.sin(input_ids[..., None].astype(mx.float32) * self.freq).astype(mx.bfloat16)
 
 
-def _stock_zimage(model_name, tokenizer, vae, groups, extras, compute_precision):
-    """Stock mflux ``ZImage`` over a plain tiny ``ZImageTransformer`` holding the BF16 source of a tiny checkpoint."""
+def _stock_zimage(model_name, tokenizer, vae, groups, extras, compute_precision, dims):
+    """Stock mflux ``ZImage`` over a plain ``ZImageTransformer`` of ``dims`` size holding a tiny checkpoint's source."""
     from mflux.models.common.config.model_config import ModelConfig
     from mflux.models.z_image.model.z_image_transformer.transformer import ZImageTransformer
     from mflux.models.z_image.variants.z_image import ZImage
     from mflux.models.z_image.z_image_initializer import ZImageInitializer
     from mlx.utils import tree_flatten, tree_unflatten
     from tests._family_fakes import FULL_SUBS
-    from tests._zimage_tiny import TINY
 
-    transformer = ZImageTransformer(**TINY, n_layers=2, n_refiner_layers=1)
+    transformer = ZImageTransformer(**dims, n_layers=2, n_refiner_layers=1)
     shapes = {name: tuple(p.shape) for name, p in tree_flatten(transformer.parameters())}
     weights = []
     for group, arrays in groups.items():
@@ -780,13 +793,47 @@ def _stock_zimage(model_name, tokenizer, vae, groups, extras, compute_precision)
     return stock
 
 
+def _count_fused_kernel_runs(monkeypatch):
+    """A list that grows by one bool per call of mflux's fused QK-norm and RoPE kernel: did it return arrays?
+
+    None on an mflux without that kernel (before 0.25.0). From 0.25.0 on the name must exist in the attention module.
+    """
+    from mflux.models.z_image.model.z_image_transformer import attention
+
+    from mlx_dfloat.mflux._versions import release_tuple
+
+    if release_tuple(metadata.version("mflux")) < (0, 25, 0):
+        return None
+    ran, real = [], attention.fused_qk_norm_rope
+
+    def counting(*args, **kwargs):
+        out = real(*args, **kwargs)
+        ran.append(out is not None)
+        return out
+
+    monkeypatch.setattr(attention, "fused_qk_norm_rope", counting)
+    return ran
+
+
 @pytest.mark.parametrize(
-    ("model_name", "guidance"),
-    [("z-image", 1.0), ("z-image", 4.0), ("z-image-turbo", 4.0)],
-    ids=["z-image-guidance-1", "z-image-cfg", "z-image-turbo"],
+    ("model_name", "guidance", "head_dim"),
+    [
+        ("z-image", 1.0, 32),
+        ("z-image", 4.0, 32),
+        ("z-image-turbo", 4.0, 32),
+        ("z-image", 4.0, 64),
+        ("z-image-turbo", 4.0, 64),
+    ],
+    ids=[
+        "z-image-guidance-1",
+        "z-image-cfg",
+        "z-image-turbo",
+        "z-image-cfg-fused",
+        "z-image-turbo-fused",
+    ],
 )
 def test_a_tiny_generation_gives_stock_mfluxs_latents_bit_for_bit(
-    tmp_path, monkeypatch, model_name, guidance
+    tmp_path, monkeypatch, model_name, guidance, head_dim
 ):
     # Bug caught: anything between the checkpoint and mflux's loop changing the result: a decoded matrix on the wrong
     # parameter, the cap_embedder non-block group mis-routed, an extra under the wrong rename, the CFG prompts swapped
@@ -795,13 +842,15 @@ def test_a_tiny_generation_gives_stock_mfluxs_latents_bit_for_bit(
     # check says M1/M2, and mx.compile is off); every random draw is keyed from `seed`. Equality is bit for bit (an
     # integer view of the latents). The extras are random: constant ones make the forward pass blind to its inputs.
     # The per-block recorder also catches a decoded matrix one bit off its source, which these latents can miss.
+    # The head_dim 64 cases reach mflux 0.25's fused QK-norm and RoPE kernel, which the published model (head_dim
+    # 128) runs in every attention call; the count catches a silent fallback to the composed ops on either side.
     from functools import partial
 
     from mflux.utils.apple_silicon import AppleSiliconUtil
     from tests._decoded_bits import record_block_bits
     from tests._family_fakes import FULL_SUBS
     from tests._qwen21_tiny import mflux_uncompiled
-    from tests._zimage_tiny import TINY, stub_components
+    from tests._zimage_tiny import TINY, TINY_FUSED, stub_components
 
     from mlx_dfloat.format import open_checkpoint
     from mlx_dfloat.mflux.zimage.transformer import (
@@ -811,8 +860,9 @@ def test_a_tiny_generation_gives_stock_mfluxs_latents_bit_for_bit(
     )
 
     monkeypatch.setattr(AppleSiliconUtil, "is_m1_or_m2", classmethod(lambda cls: True))
+    dims = {32: TINY, 64: TINY_FUSED}[head_dim]
     rng = np.random.default_rng(11)
-    groups, extras = write_tiny_checkpoint(tmp_path / "random", rng, random_extras=rng)
+    groups, extras = write_tiny_checkpoint(tmp_path / "random", rng, random_extras=rng, dims=dims)
     ckpt = open_checkpoint(tmp_path / "random")
     tokenizer = _PromptTokenizer()
     ours_vae, stock_vae = _RecordingVAE(), _RecordingVAE()
@@ -824,11 +874,13 @@ def test_a_tiny_generation_gives_stock_mfluxs_latents_bit_for_bit(
         monkeypatch,
         model=model_name,
         ckpt=ckpt,
-        build=build_transformer(ckpt, transformer_class=partial(seam_transformer_class(), **TINY)),
+        build=build_transformer(ckpt, transformer_class=partial(seam_transformer_class(), **dims)),
         components=components,
     )
     monkeypatch.setattr(zinit, "load_text_encoder", lambda root: _VaryingTextEncoder())
-    stock = _stock_zimage(model_name, tokenizer, stock_vae, groups, extras, model.compute_precision)
+    stock = _stock_zimage(
+        model_name, tokenizer, stock_vae, groups, extras, model.compute_precision, dims
+    )
     # The source matrices of every block, by mflux's own sub-path (the order write_tiny_checkpoint drew them in).
     sources = {
         group: dict(zip(FULL_SUBS[group.partition(".")[0]], arrays, strict=True))
@@ -845,14 +897,19 @@ def test_a_tiny_generation_gives_stock_mfluxs_latents_bit_for_bit(
         "guidance": guidance,
         "negative_prompt": "n",
     }
+    fused_runs = _count_fused_kernel_runs(monkeypatch)
     with mflux_uncompiled():
         model.generate_image(**kwargs)
+    ours_fused = list(fused_runs or [])
     with mflux_uncompiled():
         stock.generate_image(**kwargs)
     (ours,), (theirs,) = ours_vae.seen, stock_vae.seen
-    assert model.report()["cfg_calls_per_step"] == (
-        2 if (model_name, guidance) == ("z-image", 4.0) else 1
-    )
+    cfg_calls = 2 if (model_name, guidance) == ("z-image", 4.0) else 1
+    assert model.report()["cfg_calls_per_step"] == cfg_calls
+    if fused_runs is not None and head_dim == 64:
+        # One attention per block: 2 steps x the CFG calls x 4 blocks, on our side and then on stock's.
+        expected = 2 * cfg_calls * 4
+        assert (sum(ours_fused), sum(fused_runs[len(ours_fused) :])) == (expected, expected)
     assert bool(mx.all(mx.isfinite(theirs)))
     assert (ours.dtype, ours.shape) == (theirs.dtype, theirs.shape)
     view = mx.uint32 if ours.dtype == mx.float32 else mx.uint16
