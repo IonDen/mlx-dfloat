@@ -330,8 +330,11 @@ class DFloatZImage(ZImage):  # type: ignore[misc]  # mflux ships no type informa
         self._provider = None
 
     @staticmethod
-    def _predict(transformer: Any) -> Any:
+    def _predict(transformer: Any, compile_predict: bool = True) -> Any:
         """Mflux's predict closure, uncompiled on every chip (the seam evaluates at block boundaries).
+
+        ``compile_predict`` is accepted because mflux 0.25's ``generate_image`` passes it, and has no effect: the
+        closure is uncompiled for either value. mflux 0.24's factory has no such parameter, so it is not forwarded.
 
         Raises:
             DFloatIntegrationError: mflux's factory still compiled it.

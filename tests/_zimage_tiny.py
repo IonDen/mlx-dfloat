@@ -11,6 +11,7 @@ from tests._family_fakes import compress_blocks as tiny_groups
 
 __all__ = [
     "TINY",
+    "TINY_FUSED",
     "TINY_SEED",
     "StubTextEncoder",
     "StubTokenizer",
@@ -31,6 +32,9 @@ TINY = {
     "axes_dims": [8, 12, 12],
     "axes_lens": [64, 32, 32],
 }
+# The same model with head_dim 128 / 2 = 64 = sum(axes_dims). mflux 0.25's fused QK-norm and RoPE kernel runs only for
+# a head_dim that is a multiple of 64 (the published model has 128), so ``TINY`` never reaches it.
+TINY_FUSED = {**TINY, "dim": 128, "axes_dims": [16, 24, 24]}
 
 
 def tiny_seamed(n_layers=2):
@@ -93,8 +97,10 @@ def stub_components():
     )
 
 
-def write_tiny_checkpoint(root, rng, *, n_layers=2, n_refiner_layers=1, random_extras=None):
-    """A DF11 checkpoint for mflux's ``ZImageTransformer`` at ``TINY`` size.
+def write_tiny_checkpoint(
+    root, rng, *, n_layers=2, n_refiner_layers=1, random_extras=None, dims=TINY
+):
+    """A DF11 checkpoint for mflux's ``ZImageTransformer`` at ``dims`` size (``TINY`` unless given).
 
     One DF11 group per block (``MATRIX_SUBS`` order), the ``cap_embedder`` group, and every other parameter as a BF16
     extra under its diffusers name (the inverse of the six renames), each filled with a distinct constant
@@ -109,7 +115,7 @@ def write_tiny_checkpoint(root, rng, *, n_layers=2, n_refiner_layers=1, random_e
     from mlx_dfloat.mflux.zimage.names import zimage_name_map
     from mlx_dfloat.mflux.zimage.transformer import block_lists
 
-    probe = ZImageTransformer(**TINY, n_layers=n_layers, n_refiner_layers=n_refiner_layers)
+    probe = ZImageTransformer(**dims, n_layers=n_layers, n_refiner_layers=n_refiner_layers)
     cap_shape = tuple(probe.cap_embedder[1].weight.shape)
     shapes = install_placeholders(block_lists(probe), zimage_name_map())
     groups = {

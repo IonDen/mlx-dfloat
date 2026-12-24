@@ -3,9 +3,10 @@
 mflux 0.23's ``_predict`` factories (Z-Image, FLUX.2 Klein, ERNIE-Image, Krea 2) return ``mx.compile(predict)``
 unless ``AppleSiliconUtil.is_m1_or_m2()``, which they read at call time. The block seam evaluates at block
 boundaries, which cannot happen inside ``mx.compile``, so the adapters take the plain function on every chip. The
-override is process-wide but lasts only while the factory runs (it builds a closure; nothing else executes). A
-factory that still returns a compiled function is refused, so a future mflux that reads the chip another way fails
-with an error that names the factory.
+override is process-wide but lasts only while the factory runs (it builds a closure; nothing else executes).
+mflux 0.25's Z-Image factory can also be told by argument not to compile (``compile_predict=False``); the override
+still works there, because the factory still reads the chip check. A factory that still returns a compiled function is
+refused, so a future mflux that reads the chip another way fails with an error that names the factory.
 """
 
 import types

@@ -1,11 +1,13 @@
-"""The VAE decode mode: Z-Image, FLUX.2 Klein and ERNIE-Image stay on mflux's legacy decode.
+"""The VAE decode mode: Z-Image, FLUX.2 Klein, ERNIE-Image and Qwen-Image 2.1 stay on mflux's legacy decode.
 
-mflux 0.24 gave those three VAEs a ``decode_mode``. The memory numbers and the image checks were measured on the
-legacy path (one graph per image), so ``load_vae`` sets it explicitly instead of following the class default.
+mflux 0.24 gave the first three VAEs a ``decode_mode``, and mflux 0.25 gave the Qwen-Image 2.1 VAE one whose class
+default decodes in row strips and ignores a tiling config. The memory numbers and the image checks were measured on
+the legacy path (the whole image at once), so ``load_vae`` sets it explicitly instead of following the class default.
 """
 
 import ast
 import importlib
+from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,12 +36,33 @@ def test_pin_decode_mode_sets_the_named_constant_of_the_decoder_class():
     assert vae.decode_mode == "x-legacy"
 
 
-# family -> (module, the VAE class's module and name, whether load_vae calls _require_replaced)
+# family -> (module, the VAE class's module and name)
 _PINNED = {
     "zimage": ("mlx_dfloat.mflux.zimage.init", "mflux.models.z_image.model.z_image_vae.vae", "VAE"),
     "flux2": ("mlx_dfloat.mflux.flux2.init", "mflux.models.flux2.model.flux2_vae.vae", "Flux2VAE"),
     "ernie": ("mlx_dfloat.mflux.ernie.init", "mflux.models.flux2.model.flux2_vae.vae", "Flux2VAE"),
+    "qwen21": (
+        "mlx_dfloat.mflux.qwen21.init",
+        "mflux.models.qwen21.model.qwen21_vae.qwen21_vae",
+        "Qwen21VAE",
+    ),
 }
+
+
+def _qwen_vae_has_strips():
+    """Whether the installed mflux has the row-strip decode of the Qwen VAE (from 0.25.0 on)."""
+    from mlx_dfloat.mflux._versions import release_tuple
+
+    return release_tuple(metadata.version("mflux")) >= (0, 25, 0)
+
+
+def _flip_class_default(family, monkeypatch):
+    """The VAE class of ``family`` with the default the stock pipeline decodes with, on every supported mflux."""
+    _module, vae_module, vae_class = _PINNED[family]
+    cls = getattr(importlib.import_module(vae_module), vae_class)
+    # mflux 0.24's Qwen21VAE has no decode_mode yet; the other classes must have one.
+    has_one = family != "qwen21" or _qwen_vae_has_strips()
+    monkeypatch.setattr(cls, "decode_mode", "low_memory", raising=has_one)
 
 
 def _no_weights(monkeypatch, module):
@@ -59,20 +82,14 @@ def test_each_familys_load_vae_ends_on_the_legacy_decode(family, monkeypatch, tm
     # flipping the class default to the strip decode the stock initializers choose).
     from mflux.models.common.vae.block_decoder import VAEBlockDecoder
 
-    module_name, vae_module, vae_class = _PINNED[family]
-    module = importlib.import_module(module_name)
-    _no_weights(monkeypatch, module)
-    monkeypatch.setattr(
-        getattr(importlib.import_module(vae_module), vae_class), "decode_mode", "low_memory"
-    )
-    vae = module.load_vae(tmp_path)
+    vae = _product_vae(family, monkeypatch, tmp_path)
     assert vae.decode_mode == "legacy"
     assert VAEBlockDecoder.LEGACY == "legacy"
 
 
 @pytest.mark.mflux
-@pytest.mark.parametrize("family", ["flux1", "qwen21", "krea2"])
-def test_the_other_three_vaes_have_no_decode_mode(family, monkeypatch, tmp_path):
+@pytest.mark.parametrize("family", ["flux1", "krea2"])
+def test_the_other_two_vaes_have_no_decode_mode(family, monkeypatch, tmp_path):
     # Bug caught: upstream gives one of these VAEs a decode mode too, and the product never pinned it.
     module = importlib.import_module(f"mlx_dfloat.mflux.{family}.init")
     _no_weights(monkeypatch, module)
@@ -178,12 +195,9 @@ def test_the_constructor_scan_finds_a_vae_built_outside_load_vae(tmp_path):
 
 def _product_vae(family, monkeypatch, tmp_path):
     """The VAE our ``load_vae`` builds, with the class default flipped to the strip decode the stock initializers set."""
-    module_name, vae_module, vae_class = _PINNED[family]
-    module = importlib.import_module(module_name)
+    module = importlib.import_module(_PINNED[family][0])
     _no_weights(monkeypatch, module)
-    monkeypatch.setattr(
-        getattr(importlib.import_module(vae_module), vae_class), "decode_mode", "low_memory"
-    )
+    _flip_class_default(family, monkeypatch)
     return module.load_vae(tmp_path)
 
 
@@ -219,3 +233,67 @@ def test_zimage_vae_util_decode_stays_legacy(monkeypatch, tmp_path):
         got = VAEUtil.decode(vae=vae, latent=mx.random.normal((1, 16, 1, 8, 8)), tiling_config=None)
         mx.eval(got)
     assert got.shape == (1, 3, 64, 64)
+
+
+def _narrow_qwen_vae(monkeypatch):
+    """The Qwen VAE built with 16 base channels instead of 96 and 144, so a real decode takes little memory."""
+    from mflux.models.qwen21.model.qwen21_vae.qwen21_vae_config import Qwen21VAEConfig
+
+    real = Qwen21VAEConfig.resolve
+    narrow = {"base_dim": 16, "decoder_base_dim": 16}
+    monkeypatch.setattr(
+        Qwen21VAEConfig,
+        "resolve",
+        staticmethod(lambda config=None: real({**(config or {}), **narrow})),
+    )
+
+
+@pytest.mark.mflux
+def test_qwen21_vae_util_decode_never_runs_in_row_strips(monkeypatch, tmp_path):
+    # Bug caught: the pin dropped from qwen21's load_vae, so the pipeline's VAEUtil.decode(vae=self.vae, ...)
+    # (qwen_image_21.py:163 in 0.25.0) decodes in row strips, a path our numbers were not measured on.
+    from mflux.models.common.vae.vae_util import VAEUtil
+    from mflux.models.qwen21.model.qwen21_vae.vae import Decoder
+
+    def strips(*args, **kwargs):
+        raise AssertionError("the legacy decode must not run in row strips")
+
+    # From 0.25.0 on the method must exist: a rename upstream would otherwise leave this test checking nothing.
+    monkeypatch.setattr(Decoder, "_in_strips", staticmethod(strips), raising=_qwen_vae_has_strips())
+    _narrow_qwen_vae(monkeypatch)
+    vae = _product_vae("qwen21", monkeypatch, tmp_path)
+    mx.random.seed(0)
+    got = VAEUtil.decode(vae=vae, latent=mx.random.normal((1, 64, 1, 4, 4)), tiling_config=None)
+    mx.eval(got)
+    assert got.shape == (1, 3, 64, 64)  # 16 pixels per latent
+
+
+@pytest.mark.mflux
+def test_a_tiling_config_set_by_the_user_still_tiles_the_qwen21_decode(monkeypatch, tmp_path):
+    # Bug caught: the pin dropped, or set to another mode: VAEUtil.decode tiles only in the legacy mode
+    # (vae_util.py:47-49), so a user's tiling_config would be ignored without a word.
+    from mflux.models.common.vae.tiling_config import TilingConfig
+    from mflux.models.common.vae.vae_util import VAEUtil
+    from mflux.models.qwen21.model.qwen21_vae.qwen21_vae import Qwen21VAE
+
+    _narrow_qwen_vae(monkeypatch)
+    vae = _product_vae("qwen21", monkeypatch, tmp_path)
+    decoded, real = [], Qwen21VAE.decode
+
+    def recording(self, latents):
+        decoded.append(latents.shape)
+        return real(self, latents)
+
+    monkeypatch.setattr(Qwen21VAE, "decode", recording)
+    mx.random.seed(0)
+    got = VAEUtil.decode(
+        vae=vae,
+        latent=mx.random.normal((1, 64, 1, 8, 8)),
+        tiling_config=TilingConfig(
+            vae_decode_tiles_per_dim=2, vae_decode_tile_size=64, vae_decode_overlap=0
+        ),
+    )
+    mx.eval(got)
+    # 128 x 128 pixels in tiles of 64 (4 x 4 latents each), no overlap: four decodes.
+    assert decoded == [(1, 64, 1, 4, 4)] * 4
+    assert got.shape == (1, 3, 128, 128)

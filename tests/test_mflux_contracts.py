@@ -1,7 +1,8 @@
 """Contracts of the private mflux symbols the adapters reach, each pinned by its output on a fixed input.
 
-Every expected value comes from the mflux 0.24 source (the file:line in each test), never from what an adapter
-returns. A silent upstream change to one of these symbols turns this file red instead of shipping a wrong number.
+Every expected value comes from the mflux 0.24 source (the file:line in each test; 0.25 where a test says so), never
+from what an adapter returns. A silent upstream change to one of these symbols turns this file red instead of shipping
+a wrong number.
 
 Symbol (mflux 0.24 file:line)                                    Pinned by
 WeightLoader._describe_missing_weights (weight_loader.py:490)     test_mflux_hub.py (text on a fixed bad checkpoint)
@@ -14,14 +15,17 @@ ZImageInitializer._init_config (z_image_initializer.py:52)        test_init_conf
 ErnieImageInitializer._init_config (ernie_image_initializer:42)   test_init_config_sets_exactly_these_attributes[ernie]
 Krea2Initializer._init_config (krea2_initializer.py:234)          test_init_config_sets_exactly_these_attributes[krea2]
 Qwen21Initializer.init_config (qwen21_initializer.py:119)         test_init_config_sets_exactly_these_attributes[qwen21]
-Flux2Klein / QwenImage21 small_* class defaults                   test_the_class_defaults_our_constructors_rely_on
-VAE decode_mode (stock initializers set LOW_MEMORY;              test_each_familys_load_vae_ends_on_the_legacy_decode,
-load_vae pins LEGACY; vae_util.py:47, flux2 vae.py:78)           test_flux2_packed_decode_stays_legacy,
-                                                                 test_zimage_vae_util_decode_stays_legacy,
+Flux2Klein / QwenImage21 / ZImage small_*, ssd_stream defaults    test_the_class_defaults_our_constructors_rely_on
+VAE decode_mode (stock initializers set LOW_MEMORY, in 0.25      test_each_familys_load_vae_ends_on_the_legacy_decode,
+also Qwen21VAE's class default;                                  test_flux2_packed_decode_stays_legacy,
+load_vae pins LEGACY; vae_util.py:47, flux2 vae.py:78)           test_zimage_vae_util_decode_stays_legacy,
+                                                                 test_qwen21_vae_util_decode_never_runs_in_row_strips,
+                                                                 test_a_tiling_config_set_by_the_user_still_tiles_*,
                                                                  test_upstream_legacy_branch_is_the_023_computation_*
 Transformer._apply_{joint,single}_transformer_block (flux1)       test_flux1_block_hooks_return_what_the_block_returns
 Flux2Klein._predict, ZImage._predict, ErnieImage._predict,
-Krea2._predict                                                    test_flux2_compile.py, test_mflux_compile.py,
+Krea2._predict                                                    test_our_predict_accepts_every_parameter_mflux_declares,
+                                                                  test_flux2_compile.py, test_mflux_compile.py,
                                                                   test_ernie_transformer.py, test_krea2_transformer.py
 Flux2Klein._encode_prompt_pair, ZImage/ErnieImage/Krea2
 ._encode_prompts (overridden)                                    test_our_model_classes_override_only_the_listed_mflux_methods;
@@ -38,6 +42,7 @@ QwenImage21._encode_prompt (qwen_image_21.py:192-207)            test_our_qwen21
 """
 
 import inspect
+from importlib import metadata
 from types import SimpleNamespace
 from typing import Any
 
@@ -48,6 +53,14 @@ import pytest
 pytestmark = pytest.mark.mflux
 
 _THE_CONFIG = "the model config passed in"
+
+
+def _mflux_is_025_or_later() -> bool:
+    from mlx_dfloat.mflux._versions import release_tuple
+
+    release = release_tuple(metadata.version("mflux"))
+    assert release is not None
+    return release >= (0, 25, 0)
 
 
 def _described(obj: object, model_config: object) -> dict[str, Any]:
@@ -85,8 +98,10 @@ def _init_config_case(family: str) -> tuple[Any, str, dict[str, Any]]:
     if family == "zimage":
         from mflux.models.z_image.z_image_initializer import ZImageInitializer
 
+        # mflux 0.25 gave Z-Image the prompt cache the other families had (z_image_initializer.py:130).
         no_cache = {k: v for k, v in base.items() if k != "prompt_cache"}
-        return ZImageInitializer._init_config, "z-image-turbo", no_cache
+        expected = base if _mflux_is_025_or_later() else no_cache
+        return ZImageInitializer._init_config, "z-image-turbo", expected
     if family == "ernie":
         from mflux.models.ernie_image.ernie_image_initializer import ErnieImageInitializer
 
@@ -111,7 +126,7 @@ def test_init_config_sets_exactly_these_attributes(family):
     # Bug caught: upstream's config step sets an attribute that generate_image reads (or drops/changes one, e.g. a
     # tiling_config default), and our constructors, which call this step and never mflux's full init, miss it.
     # Expected sets read from the 0.24 sources: flux_initializer.py:169-173, flux2_initializer.py:75-79,
-    # z_image_initializer.py:52-55, ernie_image_initializer.py:42-46, krea2_initializer.py:234-240,
+    # z_image_initializer.py:52-55 (0.25: 129-133), ernie_image_initializer.py:42-46, krea2_initializer.py:234-240,
     # qwen21_initializer.py:119-123.
     from mflux.models.common.config.model_config import ModelConfig
 
@@ -125,15 +140,23 @@ def test_init_config_sets_exactly_these_attributes(family):
 def test_the_class_defaults_our_constructors_rely_on():
     # Bug caught: upstream flips a class default that only its own init overrides (flux2_klein.py:31-32,
     # qwen_image_21.py:30); our constructors bypass init, so the flipped default would route generate_image to the
-    # small text encoder or decoder we never load.
+    # small text encoder or decoder we never load. From 0.25 (z_image.py:30-31, qwen_image_21.py:32) also Z-Image's
+    # small encoder, which generate_image writes into the image metadata, and the two ssd_stream switches.
     from mflux.models.flux2.variants.txt2img.flux2_klein import Flux2Klein
     from mflux.models.qwen21.variants.txt2img.qwen_image_21 import QwenImage21
+    from mflux.models.z_image.variants.z_image import ZImage
 
     assert (
         Flux2Klein.small_text_encoder,
         Flux2Klein.small_decoder,
         QwenImage21.small_text_encoder,
     ) == (False, False, False)
+    if _mflux_is_025_or_later():
+        assert (ZImage.small_text_encoder, ZImage.ssd_stream, QwenImage21.ssd_stream) == (
+            False,
+            False,
+            False,
+        )
 
 
 class _RecordingBlock:
@@ -369,6 +392,27 @@ def test_our_model_classes_override_only_the_listed_mflux_methods(family):
     ours, stock = _ours_and_stock(family)
     own = {name for name in vars(ours) if not (name.startswith("__") and name.endswith("__"))}
     assert own & set(dir(stock)) == _OVERRIDES[family]
+
+
+def _predict_as_called(cls: type) -> inspect.Signature:
+    """The signature of ``self._predict(...)``: mflux's are static methods, two of ours are instance methods."""
+    return inspect.signature(cls.__new__(cls)._predict)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "family", sorted(family for family, names in _OVERRIDES.items() if "_predict" in names)
+)
+def test_our_predict_accepts_every_parameter_mflux_declares(family):
+    # Bug caught: upstream adds a parameter to _predict that its generate_image passes (mflux 0.25: ZImage's
+    # compile_predict, z_image.py:119, 248), and our override, which that inherited loop calls, raises TypeError.
+    ours, stock = _ours_and_stock(family)
+    declared = list(_predict_as_called(stock).parameters)
+    accepted = _predict_as_called(ours)
+    assert [name for name in declared if name not in accepted.parameters] == []
+    # Every way to call mflux's with all its arguments also binds on ours, each value to the same name.
+    by_name = {name: name for name in declared}
+    assert accepted.bind(**by_name).arguments == by_name
+    assert accepted.bind(*declared).arguments == by_name
 
 
 def test_our_qwen21_class_never_defines_its_own_encode_prompt():

@@ -1,8 +1,10 @@
 """The VAE decode mode the adapters run: mflux's legacy decode, set explicitly.
 
 mflux 0.24 gave the Z-Image and FLUX.2 VAEs (ERNIE-Image uses the FLUX.2 one) a ``decode_mode``: ``legacy`` decodes the
-whole image in one graph, the other modes decode block by block. The memory numbers and image checks of these families
-were measured on the legacy decode, so ``load_vae`` pins it instead of following the class default.
+whole image in one graph, the other modes decode block by block. mflux 0.25 gave the Qwen-Image 2.1 VAE one too; its
+class default, ``low_memory``, decodes in row strips and ignores a tiling config. The memory numbers and image checks
+of these families were measured on the legacy decode, so ``load_vae`` pins it instead of following the class default.
+On an mflux whose VAE has no decode mode (Qwen-Image 2.1 before 0.25) the attribute has no effect.
 """
 
 from typing import Any
