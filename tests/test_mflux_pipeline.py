@@ -103,6 +103,31 @@ def test_an_eval_policy_outside_the_familys_is_refused():
         _pipeline.check_eval_policy("none", ("per-block", "depth2"))
 
 
+# --- the returned image -------------------------------------------------------------------------------------------
+
+
+def test_only_the_returned_image_forgets_the_weights_repository():
+    # Bug caught: the repository of a stock model loaded earlier left on the image, or cleared on the class (mflux 0.25
+    # shares it between every image of the process).
+    class Image:
+        weights_repo = "mflux-community/z-image-turbo-mflux-q8"
+
+    image = Image()
+    assert _pipeline.without_weights_repo(image) is image
+    assert image.weights_repo is None
+    assert Image.weights_repo == "mflux-community/z-image-turbo-mflux-q8"
+
+
+def test_an_image_of_an_mflux_without_the_attribute_is_returned_untouched():
+    # Bug caught: an attribute mflux 0.24 does not have written onto its image.
+    class Image:
+        pass
+
+    image = Image()
+    assert _pipeline.without_weights_repo(image) is image
+    assert vars(image) == {}
+
+
 # --- the call plan ------------------------------------------------------------------------------------------------
 
 

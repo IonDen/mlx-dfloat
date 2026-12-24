@@ -473,7 +473,7 @@ class DFloatFlux1(Flux1):  # type: ignore[misc]  # mflux ships no type informati
         self._phase_begin("denoise")  # before set_cache_limit: a raise here must change nothing
         previous = mx.set_cache_limit(plan.cache_limit)
         try:
-            return super().generate_image(
+            image = super().generate_image(
                 seed=seed,
                 prompt=prompt,
                 num_inference_steps=num_inference_steps,
@@ -487,6 +487,7 @@ class DFloatFlux1(Flux1):  # type: ignore[misc]  # mflux ships no type informati
                 pid_decode=False,
                 pid_degrade_sigma=pid_degrade_sigma,
             )
+            return _pipeline.without_weights_repo(image)
         except DFloatFormatError as exc:
             # The exception's own traceback keeps every frame between the raise site (in
             # production, inside SeamMixin.__call__ / DF11Provider.verify()) and here alive, and

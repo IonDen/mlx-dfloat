@@ -1622,3 +1622,24 @@ def test_mflux_024_decode_and_encoder_flags_are_refused_with_a_reason(flag, caps
     err = capsys.readouterr().err
     assert f"{flag}: " in err
     assert "unrecognized arguments" not in err
+
+
+@pytest.mark.parametrize("flag", ["--ssd-stream", "--no-ssd-stream"])
+def test_mflux_025_ssd_streaming_flags_are_refused_with_a_reason(flag, capsys, tmp_path):
+    # Bug caught: a flag new in mflux 0.25 dying as argparse's "unrecognized arguments" (no reason given), or accepted
+    # and ignored, so the user believes the weights are streamed from the SSD.
+    log = []
+    code, watchdogs = _run(
+        ["--prompt", "p", "--output", str(tmp_path / "o.png"), flag],
+        log,
+        tmp_path,
+        factory=lambda **kw: pytest.fail("built"),
+    )
+    assert code == 2
+    assert (watchdogs, log) == ([], [])
+    err = capsys.readouterr().err
+    assert (
+        f"{flag}: mlx-dfloat loads the compressed weights itself, so mflux's SSD streaming does not apply"
+        in err
+    )
+    assert "unrecognized arguments" not in err

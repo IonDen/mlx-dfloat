@@ -1,7 +1,11 @@
+import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 CI = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
@@ -136,6 +140,93 @@ def test_the_mflux_lane_fails_when_the_installed_mflux_is_not_the_one_its_row_na
     assert "sys.exit(" in sanity[0]["run"]
     assert "if" not in sanity[0]
     assert "continue-on-error" not in sanity[0]
+
+
+def _run_sanity_step(root: Path, *, row: str, installed: str) -> subprocess.CompletedProcess[str]:
+    """Run the sanity step's command as the runner does (``bash -e``), in an environment holding ``installed``."""
+    [command] = [
+        run
+        for step in _integration_job()["steps"]
+        if "version('mflux')" in (run := step.get("run", ""))
+    ]
+    command = command.replace("${{ matrix.mflux }}", row)
+    assert "${{" not in command
+    packages, bin_dir = root / "packages", root / "bin"
+    for module in ("mflux/__init__.py", "mlx/__init__.py", "mlx/core.py"):
+        (packages / module).parent.mkdir(parents=True, exist_ok=True)
+        (packages / module).touch()
+    dist_info = packages / f"mflux-{installed}.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: mflux\nVersion: {installed}\n"
+    )
+    # A stand-in for `uv run --no-sync python ...` that runs this interpreter; any other uv command is an error.
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text(
+        '#!/bin/sh\n[ "$1 $2 $3" = "run --no-sync python" ] || exit 97\nshift 3\nexec "$TEST_PYTHON" "$@"\n'
+    )
+    uv.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(packages),
+        "TEST_PYTHON": sys.executable,
+    }
+    return subprocess.run(
+        ["bash", "-e", "-c", command],
+        env=env,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(("row", "other"), [("0.24.0", "0.25.0"), ("0.25.0", "0.24.0")])
+def test_the_sanity_command_passes_on_the_rows_mflux_and_fails_on_another(row, other, tmp_path):
+    # Bug caught: a sanity command that cannot fail (`|| true` appended, its output piped into another command, the
+    # exit codes swapped or both 0), so a row tests another mflux release than the one its check is named for.
+    for name in ("right", "wrong"):
+        (tmp_path / name).mkdir()
+    right = _run_sanity_step(tmp_path / "right", row=row, installed=row)
+    assert right.returncode == 0, right.stderr
+    assert right.stdout == f"mflux {row}\n"
+    wrong = _run_sanity_step(tmp_path / "wrong", row=row, installed=other)
+    assert wrong.returncode != 0
+    assert f"mflux {other} is installed, the row is named for {row}" in wrong.stderr
+
+
+def test_every_step_of_the_mflux_lane_runs_on_both_rows_except_the_oldest_rows_install():
+    # Bug caught: an `if` on the tests, a coverage gate or any other step (or on the job), or a command that reads the
+    # row and does less on one of them: that row's check stays green having skipped the work.
+    job = _integration_job()
+    assert "if" not in job
+    install = {
+        "name": "Install the oldest supported mflux over the lock",
+        "if": "matrix.mflux == '0.24.0'",
+        "run": 'uv pip install "mflux==${{ matrix.mflux }}"',
+    }
+    assert [step for step in job["steps"] if "if" in step] == [install]
+    reads_the_row = [step for step in job["steps"] if "matrix." in yaml.safe_dump(step)]
+    assert len(reads_the_row) == 2  # the install and the sanity step
+    assert reads_the_row[0] == install
+    assert "version('mflux')" in reads_the_row[1]["run"]
+
+
+def test_a_red_step_of_the_mflux_lane_fails_its_row():
+    # Bug caught: continue-on-error on the job or on one of its steps (the tests, a coverage gate), so the row's check
+    # is green over a failure.
+    job = _integration_job()
+    assert "continue-on-error" not in job
+    assert [step for step in job["steps"] if "continue-on-error" in step] == []
+
+
+def test_the_mflux_lanes_matrix_lists_its_rows_and_nothing_else():
+    # Bug caught: `exclude` dropping a listed row (its check never reports), or `include` or a second axis adding rows
+    # under other names.
+    assert set(_integration_job()["strategy"]["matrix"]) == {"mflux"}
 
 
 def test_the_oldest_row_installs_its_own_mflux_over_the_locked_sync():
