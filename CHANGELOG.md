@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [0.2.3] - 2026-12-24
+## [0.2.3] - 2026-12-25
 
 0.2.3 makes Z-Image and Z-Image-Turbo work on mflux 0.25. With mlx-dfloat 0.2.2 and mflux 0.25.0, every generation with
 either model stops with `TypeError: DFloatZImage._predict() got an unexpected keyword argument 'compile_predict'`. 0.2.3
@@ -68,7 +68,7 @@ you must stay on mflux 0.23, keep mlx-dfloat 0.2.1.
 - The memory peaks and fit constants come from the mflux 0.23 or 0.20 runs, on the same code path. The README's tier
   table keeps the mflux label of each row.
 - The check that does run on 0.24 is a set of small-model tests that compare the denoised latents, the input to the
-  image decoder, bit for bit with stock mflux.
+  image decoder, bit for bit with stock mflux, with mflux's step compilation off on both sides.
 - FLUX.1 on 0.24 rests on three things: mflux's FLUX.1 model code is byte-identical between 0.23 and 0.24, the 0.23
   real-weights record on the same code, and those tests. Of the shared code FLUX.1 calls, the model list, the weight
   loader and the image-decode helper changed. The tests run through the model list and the decode helper. They do not
